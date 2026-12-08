@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2025 Caution SEZC
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+
+[package]
+name = "enclave-builder"
+version = "0.1.0"
+edition = "2021"
+license-file = "LICENSE"
+publish = false
+
+[features]
+default = []
+s3-components = ["dep:aws-config", "dep:aws-sdk-s3", "dep:clap"]
+
+[[bin]]
+name = "prepare-components"
+path = "src/bin/prepare-components.rs"
+required-features = ["s3-components"]
+
+[dependencies]
+aws-config = { version = "1.1", features = ["behavior-version-latest"], optional = true }
+aws-sdk-s3 = { version = "1.144", default-features = false, features = ["sigv4a", "http-1x", "default-https-client", "rt-tokio"], optional = true }
+clap = { version = "4", features = ["derive"], optional = true }
+# Error handling
+thiserror = "1"
+dterror = "0.3"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Async
+tokio = { version = "1.54.1", features = ["full"] }
+futures-util = "0.3"
+
+# Docker interaction
+bollard = "0.17"
+
+# Filesystem operations
+tempfile = "3.8"
+sha2 = "0.10"
+hex = "0.4"
+
+# Logging
+tracing = "0.1"
+
+# Path handling
+walkdir = "2"
+
+# UUID generation
+uuid = { version = "1.0", features = ["v4", "serde"] }
+
+# Tar archive handling
+tar = "0.4"
+flate2 = "1.0"
+
+# HTTP client for downloading archives
+reqwest = { version = "0.12", features = ["json", "cookies"] }
+
+# CBOR for attestation parsing
+serde_cbor = "0.11"
+base64 = "0.22"
+
+[dev-dependencies]
+bootproof-sdk = { git = "https://git.caution.co/public/bootproof.git", rev = "2590edb0f23cae6589bc73cc8324673023ac1deb" }
+coset = "0.3"
+rand = "0.8"
