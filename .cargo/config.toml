@@ -1,0 +1,3 @@
+# Cargo resolves registry names in keymaker-models even for its disabled Keyfork feature.
+[registries.distrust]
+index = "https://git.distrust.co/public/_cargo-index.git"
