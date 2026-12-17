@@ -6,6 +6,7 @@
 use super::{validate_commit, validate_digest, Component, ComponentArtifact};
 use dterror::ResultExt;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
@@ -198,6 +199,30 @@ pub async fn read_selected(
     Ok(recipes)
 }
 
+/// M2 needs Rust 1.91.1. Change only Locksmith's compiler import in the
+/// selected standalone source, before EIF scoping or component hashing.
+/// Inline templates retain their original compiler.
+pub(crate) fn select_toolchain<'a>(
+    recipe: &'a str,
+    component: Component,
+    commit: &str,
+) -> Cow<'a, str> {
+    // Keep revisions here when they leave the V2 deployment allowlist.
+    // Reproduction recomputes the recorded recipe digest with today's renderer.
+    const RUST_1_91_1: &[&str] = &["614d831b95062904ebe8443bab9281d572133153"];
+    if component != Component::Locksmith || !RUST_1_91_1.contains(&commit) {
+        return Cow::Borrowed(recipe);
+    }
+    const OLD: &str = "FROM stagex/pallet-rust@sha256:9c38bf1066dd9ad1b6a6b584974dd798c2bf798985bf82e58024fbe0515592ca AS rust\n";
+    const M2: &str = "FROM stagex/pallet-rust@sha256:4062550919db682ebaeea07661551b5b89b3921e3f3a2b0bc665ddea7f6af1ca AS rust\n";
+    Cow::Owned(
+        recipe
+            .split_inclusive('\n')
+            .map(|line| if line == OLD { M2 } else { line })
+            .collect(),
+    )
+}
+
 /// Keep canonical import names local to each component when composing an EIF.
 #[tracing::instrument(skip_all)]
 pub(crate) fn scope_imports(recipe: &str, component: Component) -> String {
@@ -339,7 +364,8 @@ pub fn render_component(
     }
     if standalone {
         let export = format!("{component}-export");
-        let recipe = pin_source_revision(template, component, source_commit);
+        let selected = select_toolchain(template, component, source_commit);
+        let recipe = pin_source_revision(&selected, component, source_commit);
         if recipe.contains("{{") || recipe.contains("}}") {
             return Err(invalid_recipe(
                 chosen.name,

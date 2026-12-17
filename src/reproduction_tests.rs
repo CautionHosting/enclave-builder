@@ -70,6 +70,28 @@ async fn remote_deployment_manifest_does_not_bypass_artifact_preflight() {
     }
 }
 
+#[test]
+fn remote_manifest_pin_takes_precedence_over_default_and_missing_artifacts() {
+    let root = tempfile::tempdir().unwrap();
+    let image = root.path().join("image");
+    fs::create_dir_all(image.join("etc/caution")).unwrap();
+    fs::write(
+        image.join("etc/caution/bundle.json"),
+        include_bytes!("../tests/fixtures/v2-bundle.json"),
+    )
+    .unwrap();
+    let builder = EnclaveBuilder::new("unused", "local", "unused", root.path()).unwrap();
+    let error = builder
+        .check_locksmith_artifacts(&image, true, Some(&historical_manifest()))
+        .unwrap_err();
+    let BuildEnclaveError::CheckArtifacts { source, .. } = error else {
+        panic!("expected artifact preflight error, got {error}");
+    };
+    assert!(source
+        .to_string()
+        .contains("runtime does not support bundle profile hybrid-openpgp-v1"));
+}
+
 #[tokio::test]
 async fn uncached_manifest_reproduction_preserves_raw_v0_directory_and_tar() {
     for archived in [false, true] {
