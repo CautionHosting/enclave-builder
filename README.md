@@ -8,8 +8,8 @@ checkout or cloud credentials.
 
 ## Build and test
 
-Install the Rust toolchain pinned in `rust-toolchain.toml`, a C toolchain and
-OpenSSL development libraries. The standalone structural checks need Python 3.9+
+Install the Rust toolchain pinned in `rust-toolchain.toml`, a C toolchain, libclang and
+OpenSSL 3.5 or newer development libraries. The standalone structural checks need Python 3.9+
 and the certificate integration test needs OpenSSL. An initial dependency fetch
 requires access to the public Rust and Git dependencies.
 
@@ -34,6 +34,16 @@ publisher. Publishing is an explicit operation, not part of the test script.
 Some Docker, EIF, provider, and live attestation tests are ignored and need their
 documented fixtures and environment. Ordinary tests do not demonstrate a live
 Nitro reproduction or deployment.
+
+## Remote build exit status
+
+`remote-build-helper` exits with **42** only when Locksmith preflight reads
+the V2 tag and the selected runtime does not support `hybrid-openpgp-v1`.
+This check takes precedence over validating the rest of the bundle, the
+policy and the encrypted secrets.
+Callers can use `enclave_builder::UNSUPPORTED_BUNDLE_PROFILE_EXIT` to recognize
+this refusal without parsing logs. Other failures, including missing or
+invalid artifacts, exit with 1. Success exits with 0.
 
 ## Repository layout
 
@@ -79,3 +89,13 @@ Standalone builder archives require Caution CLI 0.2.5 or newer from
 [public/cli](https://git.caution.co/public/cli). If verification fails with an
 older CLI, upgrade from that repository and retry the same `caution verify`
 command with `--no-cache`, retaining the manifest's framework pin and PCR checks.
+
+For Locksmith builds, the manifest's `locksmith_commit` takes precedence over
+`LOCKSMITH_COMMIT` and the builder default. Only full revisions listed in
+`supports_hybrid_bundles` qualify for new V2 deployments.
+
+To reproduce M2 builds, use a CLI whose builder retains the recorded
+Locksmith revision in `select_toolchain`. This function selects Rust 1.91.1
+for current and earlier M2 revisions in standalone recipes and composed EIF
+builds, even after a revision loses deployment approval. Other revisions and
+inline templates keep the selected framework's original compiler.

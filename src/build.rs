@@ -22,7 +22,14 @@ use crate::EifFile;
 const DEFAULT_ENCLAVEOS_COMMIT: &str = "9582e25239430070667fdd0a6b64d887f1c308df";
 const DEFAULT_BOOTPROOF_COMMIT: &str = "b03721957e3850931f5b53627e7c3d1c302a06fe";
 const DEFAULT_STEVE_COMMIT: &str = "694b5afbd6cf6f9ec743e27266097921d4102b09";
-const DEFAULT_LOCKSMITH_COMMIT: &str = "ab0d2160017dc22860ef0968aa7883cd2c509d11";
+const M2_LOCKSMITH_REV: &str = "614d831b95062904ebe8443bab9281d572133153";
+pub(crate) const DEFAULT_LOCKSMITH_COMMIT: &str = M2_LOCKSMITH_REV;
+
+/// Only reviewed, full source pins qualify. Preflight has no Locksmith Git
+/// checkout, and a ref or an unknown descendant is no proof of capability.
+pub(crate) fn supports_hybrid_bundles(commit: &str) -> bool {
+    matches!(commit, M2_LOCKSMITH_REV)
+}
 
 // Kept in sync with the git clone URLs in templates/Containerfile.eif.
 pub const ENCLAVEOS_REPO: &str = "https://git.caution.co/public/enclaveos.git";
@@ -82,6 +89,12 @@ pub fn resolve_steve_commit() -> String {
 
 pub fn resolve_locksmith_commit() -> String {
     resolve_commit("LOCKSMITH_COMMIT", DEFAULT_LOCKSMITH_COMMIT)
+}
+
+pub(crate) fn selected_locksmith_commit(manifest: Option<&EnclaveManifest>) -> String {
+    manifest
+        .and_then(|m| m.locksmith_commit.clone())
+        .unwrap_or_else(resolve_locksmith_commit)
 }
 
 /// A build-input tool paired with the repo it's cloned from, so the commit and
@@ -378,10 +391,7 @@ pub async fn stage_eif_components(
         .as_ref()
         .and_then(|m| m.steve_commit.clone())
         .unwrap_or_else(resolve_steve_commit);
-    let locksmith_commit = manifest
-        .as_ref()
-        .and_then(|m| m.locksmith_commit.clone())
-        .unwrap_or_else(resolve_locksmith_commit);
+    let locksmith_commit = selected_locksmith_commit(manifest.as_ref());
     // Recorded by the API for deployments-lifecycle tls builds; verification
     // reproduces it from the attested manifest.
     let tls_await_app_address = manifest.as_ref().is_some_and(|m| m.tls_await_app_address);
@@ -845,6 +855,7 @@ async fn render_containerfile_template(
     .await
     .with_context(Ctx::read_component_recipes(template_path))?;
     for (component, source) in recipes {
+        let source = recipe::select_toolchain(&source, component, locksmith_commit);
         let scoped = recipe::scope_imports(&source, component);
         processed = processed.replace(component.containerfile_marker(), &scoped);
     }
@@ -1971,6 +1982,17 @@ mod tests {
         );
         std::env::remove_var("BOOTPROOF_COMMIT");
         assert_eq!(resolve_bootproof_commit(), DEFAULT_BOOTPROOF_COMMIT);
+        let old = "ab0d2160017dc22860ef0968aa7883cd2c509d11";
+        let mut manifest = test_manifest();
+        manifest.locksmith_commit = Some(DEFAULT_LOCKSMITH_COMMIT.to_owned());
+        std::env::set_var("LOCKSMITH_COMMIT", old);
+        let source = selected_locksmith_commit(None);
+        let pinned = selected_locksmith_commit(Some(&manifest));
+        std::env::remove_var("LOCKSMITH_COMMIT");
+        assert_eq!(source, old);
+        assert!(!supports_hybrid_bundles(&source));
+        assert_eq!(pinned, DEFAULT_LOCKSMITH_COMMIT);
+        assert!(supports_hybrid_bundles(&pinned));
         drop(guard);
     }
 
@@ -2620,6 +2642,88 @@ mod tests {
                 assert!(!eif.with_extension("tap-framer").exists());
             }
         }
+    }
+
+    // The published standalone recipe and the compiler stage in an EIF
+    // must select the same toolchain and source revision.
+    async fn render_locksmith(commit: &str) -> String {
+        use crate::components::{recipe, Component};
+        let component = Component::Locksmith;
+        let standalone = recipe::render_component(
+            include_str!("../templates/Containerfile.eif"),
+            component,
+            commit,
+            Some(component.embedded_containerfile()),
+        )
+        .unwrap();
+        let composed = render_containerfile_template(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("templates/Containerfile.eif"),
+            false,
+            false,
+            true,
+            false,
+            DEFAULT_BOOTPROOF_COMMIT,
+            DEFAULT_STEVE_COMMIT,
+            commit,
+        )
+        .await
+        .unwrap();
+        let compiler = standalone
+            .strip_suffix("\nFROM locksmith-export AS output\n")
+            .unwrap();
+        assert!(composed.contains(&recipe::scope_imports(compiler, component)));
+        standalone
+    }
+
+    #[tokio::test]
+    async fn historical_locksmith_recipes_are_byte_identical() {
+        // SHA-256 of the complete standalone renderings, including the output alias.
+        for (commit, digest) in [
+            // Pre-M2 renderings at dfed19e.
+            (
+                "ab0d2160017dc22860ef0968aa7883cd2c509d11",
+                "f88199e5549756650494b32ff2d732d3e7a139f290100801fbfbc139dcff21fd",
+            ),
+            (
+                "2db332a5315242ae84385571b2af9e2b499a369c",
+                "a96965d84619ce68e37f06c3f00cbf3cb48a68a9c002f88712e0bfeac756f13d",
+            ),
+            // An unknown full-length pin keeps the original compiler.
+            (
+                "62be43837a51b6f71de997613ede4fcd602ba3e1",
+                "7e23798f93340106a9fb76d4dc925c9fd6c47b43aad5c56ac0596adde1993478",
+            ),
+        ] {
+            let rendered = render_locksmith(commit).await;
+            assert_eq!(
+                crate::components::sha256(rendered.as_bytes()),
+                digest,
+                "{commit}"
+            );
+        }
+    }
+
+    #[test]
+    fn m2_locksmith_pin_preserves_historical_inline_recipe() {
+        use crate::components::{recipe, Component};
+        let rendered = recipe::render_component(
+            include_str!("../tests/fixtures/Containerfile.eif.inline-components"),
+            Component::Locksmith,
+            DEFAULT_LOCKSMITH_COMMIT,
+            None,
+        )
+        .unwrap();
+        assert!(rendered.contains("FROM stagex/pallet-rust@sha256:9c38bf1066dd9ad1b6a6b584974dd798c2bf798985bf82e58024fbe0515592ca AS pallet-rust"));
+        assert!(
+            !rendered.contains("4062550919db682ebaeea07661551b5b89b3921e3f3a2b0bc665ddea7f6af1ca")
+        );
+    }
+
+    #[tokio::test]
+    async fn m2_locksmith_toolchain_matches_in_source_and_standalone_builds() {
+        let rendered = render_locksmith(DEFAULT_LOCKSMITH_COMMIT).await;
+        assert!(rendered.contains("FROM stagex/pallet-rust@sha256:4062550919db682ebaeea07661551b5b89b3921e3f3a2b0bc665ddea7f6af1ca AS rust"));
+        assert!(rendered.contains(&format!("git checkout {DEFAULT_LOCKSMITH_COMMIT}")));
     }
 
     #[tokio::test]

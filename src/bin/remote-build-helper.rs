@@ -10,9 +10,13 @@
 )]
 
 use std::path::{Path, PathBuf};
+use std::process::{ExitCode, Termination};
 
 use dterror::{BoxError, CtxError, Location, ResultExt as _};
-use enclave_builder::{EnclaveBuilder, EnclaveManifest, EnclaveSource, FrameworkSource, UserImage};
+use enclave_builder::{
+    BuildEnclaveError, EnclaveBuilder, EnclaveManifest, EnclaveSource, FrameworkSource, UserImage,
+    UNSUPPORTED_BUNDLE_PROFILE_EXIT,
+};
 
 #[derive(Debug, thiserror::Error, CtxError)]
 enum RemoteBuildError {
@@ -200,7 +204,24 @@ fn framework_source_from_manifest(manifest: &EnclaveManifest) -> String {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), RemoteBuildError> {
+async fn main() -> ExitCode {
+    report(run().await)
+}
+
+fn report(result: Result<(), RemoteBuildError>) -> ExitCode {
+    let unsupported = matches!(&result, Err(RemoteBuildError::Build { source, .. })
+        if source.downcast_ref::<BuildEnclaveError>()
+            .is_some_and(BuildEnclaveError::is_unsupported_bundle_profile));
+    // Keep Rust's usual Result diagnostic and all other exit statuses.
+    let status = result.report();
+    if unsupported {
+        ExitCode::from(UNSUPPORTED_BUNDLE_PROFILE_EXIT)
+    } else {
+        status
+    }
+}
+
+async fn run() -> Result<(), RemoteBuildError> {
     use RemoteBuildErrorCtx as Ctx;
 
     let manifest_path = PathBuf::from(env_required("CAUTION_MANIFEST_PATH")?);
@@ -358,6 +379,85 @@ async fn main() -> Result<(), RemoteBuildError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn preflight_status(bundle: Option<&[u8]>) -> ExitCode {
+        let root = tempfile::tempdir().unwrap();
+        let image = root.path().join("image");
+        std::fs::create_dir_all(image.join("etc/caution")).unwrap();
+        if let Some(bytes) = bundle {
+            std::fs::write(image.join("etc/caution/bundle.json"), bytes).unwrap();
+        }
+        let mut manifest = EnclaveManifest::new(
+            None,
+            EnclaveSource::Local { path: ".".into() },
+            FrameworkSource::GitArchive {
+                url: "unused".into(),
+                commit: None,
+            },
+            None,
+            None,
+            None,
+        );
+        manifest.locksmith = true;
+        manifest.locksmith_commit = Some("ab0d2160017dc22860ef0968aa7883cd2c509d11".into());
+        let builder = EnclaveBuilder::new("unused", "local", "unused", root.path()).unwrap();
+        let result = builder
+            .build_enclave_from_filesystem(
+                image,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(manifest),
+                &[],
+                None,
+                false,
+                "disabled",
+                "X25519",
+                false,
+                None,
+                "http",
+                true,
+                None,
+                false,
+            )
+            .await;
+        assert!(matches!(
+            result,
+            Err(BuildEnclaveError::CheckArtifacts { .. })
+        ));
+        report(
+            result
+                .map(|_| ())
+                .with_context(RemoteBuildErrorCtx::build()),
+        )
+    }
+
+    #[tokio::test]
+    async fn unsupported_bundle_profile_exits_42() {
+        let bundle = include_bytes!("../../tests/fixtures/v2-bundle.json");
+        assert_eq!(preflight_status(Some(bundle)).await, ExitCode::from(42));
+    }
+
+    #[tokio::test]
+    async fn missing_and_invalid_artifacts_keep_failure_status() {
+        assert_eq!(preflight_status(None).await, ExitCode::FAILURE);
+        assert_eq!(preflight_status(Some(b"{")).await, ExitCode::FAILURE);
+    }
+
+    #[test]
+    fn unrelated_error_with_same_text_keeps_failure_status() {
+        let error =
+            std::io::Error::other("runtime does not support bundle profile hybrid-openpgp-v1");
+        let error: Result<(), BuildEnclaveError> =
+            Err(error).with_context(enclave_builder::BuildEnclaveErrorCtx::check_artifacts());
+        assert_eq!(
+            report(error.with_context(RemoteBuildErrorCtx::build())),
+            ExitCode::FAILURE
+        );
+        assert_eq!(report(Ok(())), ExitCode::SUCCESS);
+    }
 
     #[test]
     fn test_enclave_archive_source_is_pinned_to_manifest_commit() {

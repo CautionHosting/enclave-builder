@@ -17,6 +17,8 @@ const ENCLAVE_SOURCE_BASE: &str = "https://git.caution.co/public/enclaveos/archi
 /// Default public builder source. API builds pin this archive to `BUILDER_GIT_SHA`.
 pub const FRAMEWORK_SOURCE: &str =
     "https://git.caution.co/public/enclave-builder/archive/main.tar.gz";
+/// Exit status reserved by remote-build-helper for a runtime incompatible with a V2 bundle.
+pub const UNSUPPORTED_BUNDLE_PROFILE_EXIT: u8 = 42;
 /// Canonical archives, optional historical Codeberg aliases, and GitHub mirrors.
 const ARCHIVE_MIRRORS: [(&str, Option<&str>, &str); 3] = [
     (
@@ -389,6 +391,15 @@ pub enum BuildEnclaveError {
     },
 }
 
+impl BuildEnclaveError {
+    /// True only when deployment preflight rejected the runtime's bundle support.
+    pub fn is_unsupported_bundle_profile(&self) -> bool {
+        matches!(self, Self::CheckArtifacts { source, .. }
+            if source.downcast_ref::<artifacts::Error>()
+                .is_some_and(artifacts::Error::is_unsupported_bundle_profile))
+    }
+}
+
 impl EnclaveBuilder {
     #[allow(clippy::too_many_arguments)]
     #[tracing::instrument(skip_all, err)]
@@ -488,15 +499,18 @@ impl EnclaveBuilder {
         user_fs: &Path,
         locksmith: bool,
         external_manifest: Option<&EnclaveManifest>,
-    ) -> Result<(), BuildEnclaveError> {
+    ) -> Result<Option<String>, BuildEnclaveError> {
         // Remote deployments also supply a manifest. Only a manifest-bound
         // verification rebuild may bypass today's deployment packaging rules.
         let reproduction =
             self.cache_type == CacheType::Reproduction && external_manifest.is_some();
-        if locksmith && !reproduction {
-            artifacts::check(user_fs).with_context(BuildEnclaveErrorCtx::check_artifacts())?;
+        if !locksmith || reproduction {
+            return Ok(None);
         }
-        Ok(())
+        // Carry the checked pin into staging, including source-mode overrides.
+        let commit = build::selected_locksmith_commit(external_manifest);
+        artifacts::check(user_fs, &commit).with_context(BuildEnclaveErrorCtx::check_artifacts())?;
+        Ok(Some(commit))
     }
 
     /// Explicitly consume locally downloaded components matching the manifest.
@@ -779,7 +793,8 @@ impl EnclaveBuilder {
                 .with_context(Ctx::extract_user_image())?
         };
 
-        self.check_locksmith_artifacts(&user_fs, locksmith, external_manifest.as_ref())?;
+        let checked_commit =
+            self.check_locksmith_artifacts(&user_fs, locksmith, external_manifest.as_ref())?;
 
         let enclave_source_result = compile::get_or_clone_enclave_source(
             &self.enclave_source,
@@ -810,7 +825,7 @@ impl EnclaveBuilder {
             })
             .transpose()?;
 
-        let manifest = if let Some(ext_manifest) = external_manifest {
+        let mut manifest = if let Some(ext_manifest) = external_manifest {
             tracing::info!("Using external manifest for reproducible build");
             ext_manifest
         } else {
@@ -857,6 +872,7 @@ impl EnclaveBuilder {
             )
         };
 
+        manifest.locksmith_commit = manifest.locksmith_commit.or(checked_commit);
         tracing::info!("Building EIF...");
         let eif_path = self.work_dir.join("enclave.eif");
         let dummy_path = std::path::PathBuf::from("/dev/null");
@@ -935,7 +951,8 @@ impl EnclaveBuilder {
             user_fs_path.display()
         );
 
-        self.check_locksmith_artifacts(&user_fs_path, locksmith, external_manifest.as_ref())?;
+        let checked_commit =
+            self.check_locksmith_artifacts(&user_fs_path, locksmith, external_manifest.as_ref())?;
 
         let enclave_source_result = compile::get_or_clone_enclave_source(
             &self.enclave_source,
@@ -966,7 +983,7 @@ impl EnclaveBuilder {
             })
             .transpose()?;
 
-        let manifest = if let Some(ext_manifest) = external_manifest {
+        let mut manifest = if let Some(ext_manifest) = external_manifest {
             tracing::info!("Using external manifest for reproducible build");
             ext_manifest
         } else {
@@ -1013,6 +1030,7 @@ impl EnclaveBuilder {
             )
         };
 
+        manifest.locksmith_commit = manifest.locksmith_commit.or(checked_commit);
         tracing::info!("Building EIF...");
         let eif_path = self.work_dir.join("enclave.eif");
 
