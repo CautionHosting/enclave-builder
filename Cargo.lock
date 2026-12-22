@@ -2193,7 +2193,7 @@ dependencies = [
 [[package]]
 name = "keymaker-models"
 version = "0.1.0"
-source = "git+https://git.caution.co/public/locksmith.git?rev=614d831b95062904ebe8443bab9281d572133153#614d831b95062904ebe8443bab9281d572133153"
+source = "git+https://git.caution.co/public/locksmith.git?rev=eda92788930b35a9e9c98eae6230114bb3ff14b5#eda92788930b35a9e9c98eae6230114bb3ff14b5"
 dependencies = [
  "anyhow",
  "hex",

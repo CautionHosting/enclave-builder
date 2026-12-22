@@ -94,8 +94,10 @@ For Locksmith builds, the manifest's `locksmith_commit` takes precedence over
 `LOCKSMITH_COMMIT` and the builder default. Only full revisions listed in
 `supports_hybrid_bundles` qualify for new V2 deployments.
 
-To reproduce M2 builds, use a CLI whose builder retains the recorded
-Locksmith revision in `select_toolchain`. This function selects Rust 1.91.1
-for current and earlier M2 revisions in standalone recipes and composed EIF
-builds, even after a revision loses deployment approval. Other revisions and
-inline templates keep the selected framework's original compiler.
+The builder default applies to every new Locksmith deployment, for V1 and V2
+bundles alike. To reproduce one, use a CLI whose builder lists the recorded
+Locksmith revision in `select_toolchain`: Caution CLI 0.2.8 or newer for the
+current default. This function selects Rust 1.91.1 for current and earlier V2
+revisions in standalone recipes and composed EIF builds, also for revisions that
+new V2 deployments no longer use. Other revisions and inline templates keep the
+selected framework's original compiler.

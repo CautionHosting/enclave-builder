@@ -22,13 +22,13 @@ use crate::EifFile;
 const DEFAULT_ENCLAVEOS_COMMIT: &str = "9582e25239430070667fdd0a6b64d887f1c308df";
 const DEFAULT_BOOTPROOF_COMMIT: &str = "b03721957e3850931f5b53627e7c3d1c302a06fe";
 const DEFAULT_STEVE_COMMIT: &str = "694b5afbd6cf6f9ec743e27266097921d4102b09";
-const M2_LOCKSMITH_REV: &str = "614d831b95062904ebe8443bab9281d572133153";
-pub(crate) const DEFAULT_LOCKSMITH_COMMIT: &str = M2_LOCKSMITH_REV;
+const V2_LOCKSMITH_REV: &str = "eda92788930b35a9e9c98eae6230114bb3ff14b5";
+pub(crate) const DEFAULT_LOCKSMITH_COMMIT: &str = V2_LOCKSMITH_REV;
 
 /// Only reviewed, full source pins qualify. Preflight has no Locksmith Git
 /// checkout, and a ref or an unknown descendant is no proof of capability.
 pub(crate) fn supports_hybrid_bundles(commit: &str) -> bool {
-    matches!(commit, M2_LOCKSMITH_REV)
+    matches!(commit, V2_LOCKSMITH_REV)
 }
 
 // Kept in sync with the git clone URLs in templates/Containerfile.eif.
@@ -2688,6 +2688,11 @@ mod tests {
                 "2db332a5315242ae84385571b2af9e2b499a369c",
                 "a96965d84619ce68e37f06c3f00cbf3cb48a68a9c002f88712e0bfeac756f13d",
             ),
+            // The first V2 pin keeps Rust 1.91.1, although new V2 deployments use a later one.
+            (
+                "614d831b95062904ebe8443bab9281d572133153",
+                "e8851d25d2c4a94cc549f8df3a065198c171510ab605881e4955541fd4041d4d",
+            ),
             // An unknown full-length pin keeps the original compiler.
             (
                 "62be43837a51b6f71de997613ede4fcd602ba3e1",
@@ -2704,7 +2709,7 @@ mod tests {
     }
 
     #[test]
-    fn m2_locksmith_pin_preserves_historical_inline_recipe() {
+    fn v2_locksmith_pin_preserves_historical_inline_recipe() {
         use crate::components::{recipe, Component};
         let rendered = recipe::render_component(
             include_str!("../tests/fixtures/Containerfile.eif.inline-components"),
@@ -2720,7 +2725,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn m2_locksmith_toolchain_matches_in_source_and_standalone_builds() {
+    async fn v2_locksmith_toolchain_matches_in_source_and_standalone_builds() {
         let rendered = render_locksmith(DEFAULT_LOCKSMITH_COMMIT).await;
         assert!(rendered.contains("FROM stagex/pallet-rust@sha256:4062550919db682ebaeea07661551b5b89b3921e3f3a2b0bc665ddea7f6af1ca AS rust"));
         assert!(rendered.contains(&format!("git checkout {DEFAULT_LOCKSMITH_COMMIT}")));

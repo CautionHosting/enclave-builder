@@ -30,7 +30,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
 # Deployment preflight reads the same V2 recipient fields as locksmith-oneshot.
-keymaker-models = { git = "https://git.caution.co/public/locksmith.git", rev = "614d831b95062904ebe8443bab9281d572133153", features = ["openpgp"] }
+keymaker-models = { git = "https://git.caution.co/public/locksmith.git", rev = "eda92788930b35a9e9c98eae6230114bb3ff14b5", features = ["openpgp"] }
 sequoia-openpgp = { version = "=2.5.1", default-features = false, features = ["crypto-openssl", "compression"] }
 
 # Async

@@ -295,6 +295,26 @@ mod tests {
     // not attestation evidence. V2_SECRET is encrypted to the bundle's application key.
     const V2: &[u8] = include_bytes!("../tests/fixtures/v2-bundle.json");
     const V2_SECRET: &[u8] = include_bytes!("../tests/fixtures/v2-secret.asc");
+    // Synthetic 2-of-2 bundle with a hybrid PGP holder and a passkey holder (certified by a
+    // throwaway CA, software passkey), and a secret encrypted to its application key. To
+    // regenerate, add a temporary test to `mod v2_bundles` in a copy of Locksmith eda9278's
+    // crates/locksmith/src/release/tests.rs that:
+    //   1. takes `setup()`, `fixtures::hybrid_holder()` and
+    //      `certified_v2_holder(&setup.ca, 0, CONFIGURED)`;
+    //   2. derives the application certificate as `fixtures::application()` does, but for
+    //      `ApplicationScope::Organization { organization_id: ORG_ID }`;
+    //   3. builds `fixtures::bundle`, sets `application_scope = SCOPE` and calls
+    //      `label_passkey` on holder 1;
+    //   4. requires `requester_check`, `admit` and `fixtures::load_for_test` to accept it;
+    //   5. writes `fixtures::proof(data)` as JSON, and an armored AES-256, SEIPv1 message
+    //      for the application certificate's ML-KEM-768+X25519 subkey.
+    // Run it with CAUTION_UNSAFE_KEY_SERVICE_E2E=1 and
+    // `cargo test -p locksmith --features unsafe-e2e --lib <name>`. As above, the proof is
+    // the V2 nonce, which Locksmith accepts in unsafe test builds only.
+    const V2_PASSKEY: &[u8] = include_bytes!("../tests/fixtures/v2-passkey-bundle.json");
+    const V2_PASSKEY_SECRET: &[u8] = include_bytes!("../tests/fixtures/v2-passkey-secret.asc");
+    /// The V2 pin before passkey holders: recorded deployments still reproduce with it.
+    const PGP_ONLY_REV: &str = "614d831b95062904ebe8443bab9281d572133153";
     // From Locksmith's locksmith-oneshot test v1_unchanged, with the same test seed.
     const V1_SECRET: &[u8] = include_bytes!("../tests/fixtures/v1-secret.asc");
 
@@ -331,6 +351,7 @@ mod tests {
     fn v2_bundle_with_old_runtime_rejected() {
         let dir = v2_image();
         for revision in [
+            PGP_ONLY_REV,
             "ab0d2160017dc22860ef0968aa7883cd2c509d11",
             "ffffffffffffffffffffffffffffffffffffffff",
             &DEFAULT_LOCKSMITH_COMMIT[..7],
@@ -341,6 +362,41 @@ mod tests {
                 revision,
                 Some("runtime does not support bundle profile hybrid-openpgp-v1"),
             );
+        }
+    }
+
+    #[test]
+    fn v2_passkey_holder_needs_a_runtime_that_reads_it() {
+        let response: GenerateQuorumResponse = serde_json::from_slice(V2_PASSKEY).unwrap();
+        let GenerateQuorumBundle::V2(data) = response.data else {
+            panic!("expected a V2 bundle");
+        };
+        assert!(matches!(
+            data.keyring[1],
+            keymaker_models::v2::Holder::WebAuthn { .. }
+        ));
+
+        let dir = v2_image();
+        fs::write(dir.path().join(BUNDLE), V2_PASSKEY).unwrap();
+        fs::write(
+            dir.path().join("etc/caution/secrets/FIRST.asc"),
+            V2_PASSKEY_SECRET,
+        )
+        .unwrap();
+        assert_directory_and_tar(dir.path(), None);
+        assert_preflight(
+            dir.path(),
+            PGP_ONLY_REV,
+            Some("runtime does not support bundle profile hybrid-openpgp-v1"),
+        );
+    }
+
+    #[test]
+    fn v1_bundle_passes_on_both_v2_pins() {
+        let dir = v2_image();
+        fs::write(dir.path().join(BUNDLE), V1).unwrap();
+        for revision in [PGP_ONLY_REV, DEFAULT_LOCKSMITH_COMMIT] {
+            assert_preflight(dir.path(), revision, None);
         }
     }
 
